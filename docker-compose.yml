@@ -1,0 +1,77 @@
+# CyberMemory AI — Local Services Docker Compose
+# Start PostgreSQL only:
+#   docker compose up -d postgres
+# Start PostgreSQL + Self-hosted Hindsight server (requires HINDSIGHT_API_LLM_API_KEY):
+#   docker compose --profile hindsight up -d
+# Start full stack (optional):
+#   docker compose --profile full up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cybermemory-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cybermemory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cybermemory_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-cybermemory_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cybermemory} -d ${POSTGRES_DB:-cybermemory_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  hindsight:
+    profiles: ["hindsight", "full"]
+    image: ghcr.io/vectorize-io/hindsight:latest
+    container_name: cybermemory-hindsight
+    restart: unless-stopped
+    ports:
+      - "8888:8888" # Hindsight API server & Swagger UI (/docs)
+      - "9999:9999" # Hindsight Control Plane UI
+    environment:
+      HINDSIGHT_API_LLM_PROVIDER: ${HINDSIGHT_API_LLM_PROVIDER:-openai}
+      HINDSIGHT_API_LLM_API_KEY: ${HINDSIGHT_API_LLM_API_KEY:-}
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_API_LLM_MODEL:-gpt-4o-mini}
+      HINDSIGHT_API_LLM_BASE_URL: ${HINDSIGHT_API_LLM_BASE_URL:-}
+      HINDSIGHT_API_HOST: 0.0.0.0
+      HINDSIGHT_API_PORT: "8888"
+    volumes:
+      - hindsight_data:/home/hindsight/.pg0
+
+  backend:
+    profiles: ["full"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cybermemory-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-cybermemory}:${POSTGRES_PASSWORD:-cybermemory_dev_password}@postgres:5432/${POSTGRES_DB:-cybermemory_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    profiles: ["full"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: cybermemory-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  hindsight_data:
